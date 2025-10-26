@@ -6,6 +6,8 @@ import { useNavigation } from '@react-navigation/native'
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
 import type { RootStackParamList } from '../../navigation/AppNavigator'
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
+import { BlurView } from '@react-native-community/blur'
+import LinearGradient from 'react-native-linear-gradient'
 
 type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'Home'>
 
@@ -170,6 +172,47 @@ const HomeScreen: React.FC = () => {
               </View>
             </Collapsible>
           </View>
+
+          <Text style={{ fontSize: 32, fontWeight: 'bold' }}>Trending Properties</Text>
+          <View style={styles.propertyCard}>
+            <View style={styles.propertyDetails}>
+              <Text style={styles.propertyTitle}>Texoma Dialyss</Text>
+              <Text style={styles.propertyLocation}>Sherman, TX</Text>
+              <Text style={styles.propertyPrice}>$290,000</Text>
+            </View>
+
+            <LinearGradient
+              colors={["#ff5f6d", "#ff7a7a"]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={styles.propertyFooter}
+            >
+              {/* Frosted blur over the gradient */}
+              <BlurView
+                style={StyleSheet.absoluteFill}
+                blurType="light"
+                blurAmount={8}
+                reducedTransparencyFallbackColor="rgba(255,255,255,0.12)"
+              />
+
+              <View style={styles.footerContent}>
+                <View style={styles.footerItem}>
+                  <Text style={styles.footerValue}>8.25%</Text>
+                  <Text style={styles.footerLabel}>Cap Rate</Text>
+                </View>
+
+                <View style={styles.footerItem}>
+                  <Text style={styles.footerValue}>6 Years</Text>
+                  <Text style={styles.footerLabel}>Hold Period</Text>
+                </View>
+
+                <View style={styles.footerItem}>
+                  <Text style={styles.footerValue}>8.25%</Text>
+                  <Text style={styles.footerLabel}>Rental Yield</Text>
+                </View>
+              </View>
+            </LinearGradient>
+          </View>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -266,4 +309,38 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     color: '#333',
   }
+  ,
+  /* Property card styles */
+  propertyCard: {
+    height: 450,
+    width: '90%',
+    backgroundColor: 'green',
+    borderRadius: 12,
+    padding: 16,
+    alignSelf: 'center',
+    justifyContent: 'flex-end',
+  },
+  propertyTitle: { fontSize: 18, fontWeight: '700', color: '#fff' },
+  propertyLocation: { fontSize: 14, color: '#eef' },
+  propertyPrice: { fontSize: 16, fontWeight: '700', color: '#fff', marginTop: 8 },
+  propertyDetails: {
+    marginBottom: 8,
+  },
+  propertyFooter: {
+    height: 64,
+    width: '100%',
+    borderRadius: 30,
+    overflow: 'hidden',
+    paddingHorizontal: 0,
+  },
+  footerContent: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingHorizontal: 12,
+  },
+  footerItem: { alignItems: 'center' },
+  footerValue: { fontSize: 16, fontWeight: '700', color: '#fff' },
+  footerLabel: { fontSize: 12, color: '#fff' }
 })
