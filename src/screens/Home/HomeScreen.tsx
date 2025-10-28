@@ -1,346 +1,556 @@
-import { StyleSheet, Text, View, TouchableOpacity, ScrollView, KeyboardAvoidingView, Platform } from 'react-native'
-import React, { useState } from 'react'
-import Collapsible from 'react-native-collapsible'
-import { SafeAreaView } from 'react-native-safe-area-context'
-import { useNavigation } from '@react-navigation/native'
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack'
-import type { RootStackParamList } from '../../navigation/AppNavigator'
-import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
-import { BlurView } from '@react-native-community/blur'
-import LinearGradient from 'react-native-linear-gradient'
+import React, { useEffect, useState, useRef } from 'react'
+import {
+  StyleSheet,
+  Text,
+  View,
+  FlatList,
+  Image,
+  TouchableOpacity,
+  ActivityIndicator,
+  Dimensions,
+  Alert,
+} from 'react-native'
+import Icon from 'react-native-vector-icons/MaterialIcons'
+import AsyncStorage from '@react-native-async-storage/async-storage'
+import { createProperty } from '../../api/api'
+import { NativeStackNavigationProp } from '@react-navigation/native-stack'
 
-type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'Home'>
+type RootStackParamList = {
+  Home: undefined
+  PropertyDetail: { property: Property }
+}
 
-const HomeScreen: React.FC = () => {
-  const navigation = useNavigation<NavigationProp>()
-  const [isCollapsed, setIsCollapsed] = useState(true)
-  const [isCollapsed2, setIsCollapsed2] = useState(true)
-  const [isCollapsed3, setIsCollapsed3] = useState(true)
+type HomeScreenProps = {
+  navigation: NativeStackNavigationProp<RootStackParamList, 'Home'>
+}
+
+const FALLBACK_IMAGE = 'http://cdn.raveum.com/public/placeholder/property-placeholder.jpg'
+const ASSET_BASE = 'http://cdn.raveum.com'
+
+const ImageWithFallback = ({ source, style, ...props }: Image['props']) => {
+  const [hasError, setHasError] = useState(false)
 
   return (
-    <SafeAreaView style={{ flex: 1, paddingHorizontal: 10 }}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.container}
-      >
-        <View style={styles.header}>
-          <Text style={styles.title}>Raveum</Text>
+    <Image
+      {...props}
+      source={hasError ? { uri: FALLBACK_IMAGE } : source}
+      style={style}
+      onError={() => setHasError(true)}
+    />
+  )
+}
 
-          <View style={styles.iconRow}>
-            <TouchableOpacity onPress={() => navigation.navigate('Account')}>
-              <MaterialIcons name="attach-money" size={24} color="#000" />
+const buildImageUrl = (path?: string) => {
+  if (!path) return undefined
+  if (path.startsWith('http')) return path
+  // Remove leading slash if present but keep public/ prefix
+  const cleanPath = path.replace(/^\//, '')
+  return `${ASSET_BASE}/${cleanPath}`
+}
+
+const normalizeArea = (area?: string | number) => {
+  const num = Number(area) || 0
+  return `${num.toLocaleString()} sq ft`
+}
+
+type Property = {
+  _id?: string
+  name?: string
+  address?: string
+  propertyType?: string
+  propertyPrice?: string | number
+  IPOProperty?: string | number
+  capRatePercentage?: string | number
+  rentalYeild?: string | number
+  thumbnail?: string
+  availabilityStatus?: string
+  popular?: boolean
+  earlyAccess?: boolean
+  grade?: string
+  builtYear?: number
+  builtUpArea?: string | number
+}
+
+const { width: SCREEN_WIDTH } = Dimensions.get('window')
+
+const formatUSD = (value: string | number | undefined) => {
+  const num = Number(value) || 0
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(num)
+  } catch (e) {
+    // Fallback
+    return `$${num.toLocaleString()}`
+  }
+}
+
+const STORAGE_KEYS = {
+  PROPERTIES: 'properties',
+  FAVORITES: 'favorites',
+}
+
+const HomeScreen: React.FC<HomeScreenProps> = ({ navigation }) => {
+  const [properties, setProperties] = useState<Property[] | null>(null)
+  const [loading, setLoading] = useState<boolean>(false)
+  const [favorites, setFavorites] = useState<Set<string>>(new Set())
+  const [showFavorites, setShowFavorites] = useState(false)
+  const [isError, setIsError] = useState<boolean>(false)
+  const flatListRef = useRef<FlatList>(null)
+  const [currentIndex, setCurrentIndex] = useState(0)
+
+  const [filteredProperties, setFilteredProperties] = useState<Property[] | null>(null)
+
+  useEffect(() => {
+    const filterProperties = async () => {
+      if (!properties) return
+
+      if (!showFavorites) {
+        setFilteredProperties(properties)
+        return
+      }
+
+      const favorites = await getFavorites()
+      const filtered = properties.filter(item =>
+        favorites.has(item._id || item.name || '')
+      )
+      setFilteredProperties(filtered)
+    }
+
+    filterProperties()
+  }, [properties, showFavorites])  // Load favorites from AsyncStorage
+  useEffect(() => {
+    const loadInitialFavorites = async () => {
+      const initialFavorites = await getFavorites()
+      setFavorites(initialFavorites as Set<string>)
+    }
+    loadInitialFavorites()
+  }, [])
+
+  const getFavorites = async () => {
+    try {
+      const storedFavorites = await AsyncStorage.getItem(STORAGE_KEYS.FAVORITES)
+      return storedFavorites ? new Set(JSON.parse(storedFavorites)) : new Set()
+    } catch (error) {
+      console.error('Error loading favorites:', error)
+      return new Set()
+    }
+  }
+
+  const toggleFavorite = async (propertyId: string) => {
+    try {
+      const currentFavorites = await getFavorites()
+      const newFavorites = new Set(currentFavorites)
+
+      if (newFavorites.has(propertyId)) {
+        newFavorites.delete(propertyId)
+      } else {
+        newFavorites.add(propertyId)
+      }
+
+      await AsyncStorage.setItem(STORAGE_KEYS.FAVORITES, JSON.stringify([...newFavorites]))
+      // Update state after successful save
+      setFavorites(newFavorites)
+    } catch (error) {
+      console.error('Error toggling favorite:', error)
+    }
+  }
+
+  const checkIsFavorite = async (propertyId: string) => {
+    const favorites = await getFavorites()
+    return favorites.has(propertyId)
+  }
+
+  const loadCachedProperties = async () => {
+    try {
+      const cachedData = await AsyncStorage.getItem(STORAGE_KEYS.PROPERTIES)
+      if (cachedData) {
+        return JSON.parse(cachedData)
+      }
+      return null
+    } catch (error) {
+      console.error('Error loading cached properties:', error)
+      return null
+    }
+  }
+
+  const savePropertiesToCache = async (data: Property[]) => {
+    try {
+      await AsyncStorage.setItem(STORAGE_KEYS.PROPERTIES, JSON.stringify(data))
+    } catch (error) {
+      console.error('Error caching properties:', error)
+    }
+  }
+
+  useEffect(() => {
+    const payload = { sample: true }
+
+    const fetchData = async () => {
+      setLoading(true)
+      setIsError(false)
+
+      try {
+        // Try to load cached data first
+        const cachedData = await loadCachedProperties()
+        if (cachedData) {
+          setProperties(cachedData)
+        }
+
+        // Fetch fresh data from API
+        const { data, error } = await createProperty(payload)
+
+        if (data) {
+          // normalize many possible shapes to an array
+          let items: Property[] = []
+          if (Array.isArray(data)) items = data
+          else if (Array.isArray((data as any).data)) items = (data as any).data
+          else if ((data as any).properties && Array.isArray((data as any).properties)) items = (data as any).properties
+          else items = [data]
+
+          setProperties(items)
+          savePropertiesToCache(items) // Cache the new data
+          console.log('createProperty success:', data)
+        } else {
+          console.error('createProperty error:', error)
+          if (!cachedData) {
+            setProperties([])
+            setIsError(true)
+          }
+          Alert.alert(
+            'Connection Error',
+            'Unable to fetch latest properties. ' + (cachedData ? 'Showing cached data.' : 'Please try again later.'),
+            [{ text: 'OK' }]
+          )
+        }
+      } catch (error) {
+        console.error('Fetch error:', error)
+        setIsError(true)
+        if (!properties) {
+          setProperties([])
+        }
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    fetchData()
+  }, [])
+
+  const PropertyCard: React.FC<{
+    item: Property;
+    onToggleFavorite: (id: string) => Promise<void>;
+    onPress: () => void;
+  }> = ({ item, onToggleFavorite, onPress }) => {
+    const [isFavorite, setIsFavorite] = useState(false)
+    const imageUrl = buildImageUrl(item.thumbnail)
+    const price = item.propertyPrice ?? item.IPOProperty
+    const cap = item.capRatePercentage ?? item.rentalYeild
+
+    useEffect(() => {
+      const checkFavorite = async () => {
+        const isFav = await checkIsFavorite(item._id || item.name || '')
+        setIsFavorite(isFav)
+      }
+      checkFavorite()
+    }, [item._id, item.name])
+
+    const handleToggleFavorite = async (e: any) => {
+      e.stopPropagation()
+      await onToggleFavorite(item._id || item.name || '')
+      setIsFavorite(!isFavorite)
+    }
+
+    return (
+      <TouchableOpacity
+        style={styles.card}
+        activeOpacity={0.8}
+        onPress={onPress}
+        accessibilityLabel={`View details for ${item.name}`}
+        accessibilityHint="Opens the detailed view of this property"
+      >
+        {imageUrl ? (
+          <ImageWithFallback source={{ uri: imageUrl }} style={styles.thumbnail} resizeMode="cover" />
+        ) : (
+          <ImageWithFallback source={{ uri: FALLBACK_IMAGE }} style={styles.thumbnail} resizeMode="cover" />
+        )}
+        <TouchableOpacity
+          style={styles.favoriteButton}
+          onPress={handleToggleFavorite}
+          accessibilityLabel={isFavorite ? "Remove from favorites" : "Add to favorites"}
+        >
+          <Icon
+            name={isFavorite ? "favorite" : "favorite-border"}
+            size={24}
+            color={isFavorite ? "#FF4444" : "#666"}
+          />
+        </TouchableOpacity>
+        <View style={styles.badges}>
+          {item.availabilityStatus && (
+            <View
+              style={[
+                styles.chip,
+                {
+                  backgroundColor:
+                    item.availabilityStatus.toLowerCase() === 'soldout' ? '#FFE5E5' : '#E5FFE9',
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.chipText,
+                  {
+                    color: item.availabilityStatus.toLowerCase() === 'soldout' ? '#FF4444' : '#00994C',
+                  },
+                ]}
+              >
+                {item.availabilityStatus}
+              </Text>
+            </View>
+          )}
+          {item.popular && (
+            <View style={[styles.chip, { backgroundColor: '#FFF3E5' }]}>
+              <Text style={[styles.chipText, { color: '#FF8C00' }]}>Popular</Text>
+            </View>
+          )}
+          {item.earlyAccess && (
+            <View style={[styles.chip, { backgroundColor: '#E5F0FF' }]}>
+              <Text style={[styles.chipText, { color: '#0066CC' }]}>Early Access</Text>
+            </View>
+          )}
+          {item.grade && (
+            <View style={[styles.chip, { backgroundColor: '#F5E5FF' }]}>
+              <Text style={[styles.chipText, { color: '#8800CC' }]}>Grade {item.grade}</Text>
+            </View>
+          )}
+        </View>
+        <View style={styles.cardBody}>
+          <Text numberOfLines={1} style={styles.title}>
+            {item.name}
+          </Text>
+          <Text numberOfLines={1} style={styles.address}>
+            {item.address}
+          </Text>
+          <Text style={styles.meta}>
+            {item.propertyType} • {formatUSD(price)}
+          </Text>
+          <Text style={styles.metaSecondary}>
+            Cap: {cap ?? '-'}% • Built {item.builtYear || 'N/A'} • {normalizeArea(item.builtUpArea)}
+          </Text>
+        </View>
+      </TouchableOpacity>
+    )
+  }
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.headerContainer}>
+        <Text style={styles.header}>
+          {showFavorites ? 'Favorite Properties' : 'Featured Properties'}
+        </Text>
+        <TouchableOpacity
+          style={styles.filterButton}
+          onPress={() => setShowFavorites(!showFavorites)}
+          accessibilityLabel={showFavorites ? "Show all properties" : "Show favorite properties"}
+          accessibilityHint="Toggles between all properties and favorited properties"
+        >
+          <Icon
+            name={showFavorites ? "view-list" : "favorite"}
+            size={24}
+            color="#333"
+          />
+        </TouchableOpacity>
+      </View>
+
+      {loading && <ActivityIndicator size="small" color="#333" />}
+
+      {!loading && filteredProperties && filteredProperties.length === 0 && (
+        <Text style={styles.empty}>
+          {isError ? 'Unable to load properties. Please check your connection.' :
+            showFavorites ? 'No favorite properties yet' : 'No properties available'}
+        </Text>
+      )}
+
+      {!loading && filteredProperties && filteredProperties.length > 0 && (
+        <View>
+          <FlatList
+            ref={flatListRef}
+            data={filteredProperties}
+            keyExtractor={(item) => item._id ?? (item.name || Math.random()).toString()}
+            renderItem={({ item }) => (
+              <PropertyCard
+                item={item}
+                onToggleFavorite={toggleFavorite}
+                onPress={() => navigation.navigate('PropertyDetail', { property: item })}
+              />
+            )}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.list}
+            onMomentumScrollEnd={(event) => {
+              const newIndex = Math.round(
+                event.nativeEvent.contentOffset.x / (CARD_WIDTH + 12) // card width + margin
+              )
+              setCurrentIndex(newIndex)
+            }}
+          />
+          <View style={styles.navigationButtons}>
+            <TouchableOpacity
+              style={[styles.navButton, currentIndex === 0 && styles.navButtonDisabled]}
+              disabled={currentIndex === 0}
+              onPress={() => {
+                if (flatListRef.current && currentIndex > 0) {
+                  flatListRef.current.scrollToIndex({
+                    index: currentIndex - 1,
+                    animated: true,
+                  })
+                  setCurrentIndex(currentIndex - 1)
+                }
+              }}
+              accessibilityLabel="Previous property"
+              accessibilityHint="View the previous property in the list"
+            >
+              <Text style={[styles.navButtonText, currentIndex === 0 && styles.navButtonTextDisabled]}>
+                ←
+              </Text>
             </TouchableOpacity>
 
-            <TouchableOpacity onPress={() => navigation.navigate('Profile')}>
-              <MaterialIcons name="person" size={24} color="#000" />
+            <TouchableOpacity
+              style={[
+                styles.navButton,
+                currentIndex === (properties?.length || 0) - 1 && styles.navButtonDisabled,
+              ]}
+              disabled={currentIndex === (properties?.length || 0) - 1}
+              onPress={() => {
+                if (flatListRef.current && currentIndex < (properties?.length || 0) - 1) {
+                  flatListRef.current.scrollToIndex({
+                    index: currentIndex + 1,
+                    animated: true,
+                  })
+                  setCurrentIndex(currentIndex + 1)
+                }
+              }}
+              accessibilityLabel="Next property"
+              accessibilityHint="View the next property in the list"
+            >
+              <Text
+                style={[
+                  styles.navButtonText,
+                  currentIndex === (properties?.length || 0) - 1 && styles.navButtonTextDisabled,
+                ]}
+              >
+                →
+              </Text>
             </TouchableOpacity>
           </View>
         </View>
+      )}
 
-        <ScrollView
-          style={styles.scrollView}
-          showsVerticalScrollIndicator={false}
-          bounces={true}
-          keyboardShouldPersistTaps="handled"
-        >
-          <View style={styles.textRow}>
-            <Text style={styles.text}>Invest in </Text>
-            <Text style={styles.cityText}>LOS Angles</Text>
-            <Text style={styles.text}> from any where</Text>
-          </View>
-
-          <View style={styles.accordionContainer}>
-            <TouchableOpacity
-              style={styles.accordionHeader}
-              onPress={() => setIsCollapsed(!isCollapsed)}
-              activeOpacity={0.7}
-            >
-              <View style={styles.leftIcon}>
-                <MaterialIcons name="description" size={24} color="#666" />
-              </View>
-              <View style={styles.titleContainer}>
-                <Text style={styles.accordionTitle}>How it works?</Text>
-                <Text style={styles.accordionSubtitle}>Begin your investing journey</Text>
-              </View>
-              <View style={styles.chevronContainer}>
-                <MaterialIcons
-                  name="chevron-right"
-                  size={24}
-                  color="#666"
-                  style={!isCollapsed ? { transform: [{ rotate: '90deg' }] } : undefined}
-                />
-              </View>
-            </TouchableOpacity>
-
-            <Collapsible collapsed={isCollapsed}>
-              <View style={styles.accordionContent}>
-                <View style={styles.bulletPoint}>
-                  <Text style={styles.bullet}>•</Text>
-                  <Text style={styles.bulletText}>Find properties in prime LA locations</Text>
-                </View>
-                <View style={styles.bulletPoint}>
-                  <Text style={styles.bullet}>•</Text>
-                  <Text style={styles.bulletText}>Start with minimum investment of $5,000</Text>
-                </View>
-                <View style={styles.bulletPoint}>
-                  <Text style={styles.bullet}>•</Text>
-                  <Text style={styles.bulletText}>Receive monthly rental income</Text>
-                </View>
-              </View>
-            </Collapsible>
-          </View>
-          {/* Accordion 2 */}
-          <View style={styles.accordionContainer}>
-            <TouchableOpacity
-              style={styles.accordionHeader}
-              onPress={() => setIsCollapsed2(!isCollapsed2)}
-              activeOpacity={0.7}
-            >
-              <View style={styles.leftIcon}>
-                <MaterialIcons name="house" size={24} color="#666" />
-              </View>
-              <View style={styles.titleContainer}>
-                <Text style={styles.accordionTitle}>Why fractionalized US property?</Text>
-                <Text style={styles.accordionSubtitle}>Smaller shares, bigger oppurtunities</Text>
-              </View>
-              <View style={styles.chevronContainer}>
-                <MaterialIcons
-                  name="chevron-right"
-                  size={24}
-                  color="#666"
-                  style={!isCollapsed2 ? { transform: [{ rotate: '90deg' }] } : undefined}
-                />
-              </View>
-            </TouchableOpacity>
-
-            <Collapsible collapsed={isCollapsed2}>
-              <View style={styles.accordionContent}>
-                <View style={styles.bulletPoint}>
-                  <Text style={styles.bullet}>•</Text>
-                  <Text style={styles.bulletText}>Dummy bullet 1</Text>
-                </View>
-                <View style={styles.bulletPoint}>
-                  <Text style={styles.bullet}>•</Text>
-                  <Text style={styles.bulletText}>Dummy bullet 2</Text>
-                </View>
-                <View style={styles.bulletPoint}>
-                  <Text style={styles.bullet}>•</Text>
-                  <Text style={styles.bulletText}>Dummy bullet 3</Text>
-                </View>
-              </View>
-            </Collapsible>
-          </View>
-
-          {/* Accordion 3 */}
-          <View style={styles.accordionContainer}>
-            <TouchableOpacity
-              style={styles.accordionHeader}
-              onPress={() => setIsCollapsed3(!isCollapsed3)}
-              activeOpacity={0.7}
-            >
-              <View style={styles.leftIcon}>
-                <MaterialIcons name="security" size={24} color="#666" />
-              </View>
-              <View style={styles.titleContainer}>
-                <Text style={styles.accordionTitle}>Why invest with Raveum?</Text>
-                <Text style={styles.accordionSubtitle}>Secure global real estate</Text>
-              </View>
-              <View style={styles.chevronContainer}>
-                <MaterialIcons
-                  name="chevron-right"
-                  size={24}
-                  color="#666"
-                  style={!isCollapsed3 ? { transform: [{ rotate: '90deg' }] } : undefined}
-                />
-              </View>
-            </TouchableOpacity>
-
-            <Collapsible collapsed={isCollapsed3}>
-              <View style={styles.accordionContent}>
-                <View style={styles.bulletPoint}>
-                  <Text style={styles.bullet}>•</Text>
-                  <Text style={styles.bulletText}>Dummy bullet A</Text>
-                </View>
-                <View style={styles.bulletPoint}>
-                  <Text style={styles.bullet}>•</Text>
-                  <Text style={styles.bulletText}>Dummy bullet B</Text>
-                </View>
-                <View style={styles.bulletPoint}>
-                  <Text style={styles.bullet}>•</Text>
-                  <Text style={styles.bulletText}>Dummy bullet C</Text>
-                </View>
-              </View>
-            </Collapsible>
-          </View>
-
-          <Text style={{ fontSize: 32, fontWeight: 'bold' }}>Trending Properties</Text>
-          <View style={styles.propertyCard}>
-            <View style={styles.propertyDetails}>
-              <Text style={styles.propertyTitle}>Texoma Dialyss</Text>
-              <Text style={styles.propertyLocation}>Sherman, TX</Text>
-              <Text style={styles.propertyPrice}>$290,000</Text>
-            </View>
-
-            <LinearGradient
-              colors={["#ff5f6d", "#ff7a7a"]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={styles.propertyFooter}
-            >
-              {/* Frosted blur over the gradient */}
-              <BlurView
-                style={StyleSheet.absoluteFill}
-                blurType="light"
-                blurAmount={8}
-                reducedTransparencyFallbackColor="rgba(255,255,255,0.12)"
-              />
-
-              <View style={styles.footerContent}>
-                <View style={styles.footerItem}>
-                  <Text style={styles.footerValue}>8.25%</Text>
-                  <Text style={styles.footerLabel}>Cap Rate</Text>
-                </View>
-
-                <View style={styles.footerItem}>
-                  <Text style={styles.footerValue}>6 Years</Text>
-                  <Text style={styles.footerLabel}>Hold Period</Text>
-                </View>
-
-                <View style={styles.footerItem}>
-                  <Text style={styles.footerValue}>8.25%</Text>
-                  <Text style={styles.footerLabel}>Rental Yield</Text>
-                </View>
-              </View>
-            </LinearGradient>
-          </View>
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+      {!loading && properties === null && <Text style={styles.loadingPlaceholder}>Loading properties...</Text>}
+    </View>
   )
 }
 
 export default HomeScreen
 
+const CARD_WIDTH = Math.min(320, SCREEN_WIDTH * 0.8)
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  header: {
+  container: { padding: 16 },
+  headerContainer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  title: { fontSize: 18, fontWeight: 'bold', color: 'blue' },
-  iconRow: { flexDirection: 'row', alignItems: 'center' },
-  textRow: { flexDirection: 'row', flexWrap: 'wrap', padding: 16 },
-  text: { fontSize: 24, fontWeight: '400' },
-  cityText: { fontSize: 24, fontWeight: '400', color: 'blue' },
-  accordionContainer: {
-    marginHorizontal: 16,
-    marginVertical: 8,
-    borderRadius: 8,
-    overflow: 'hidden',
-    backgroundColor: '#fff',
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  accordionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 16,
-    paddingHorizontal: 20,
-    backgroundColor: '#f8f9fa',
-  },
-  leftIcon: {
-    width: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  titleContainer: {
-    flex: 1,
-    paddingHorizontal: 16,
-  },
-  accordionTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#333',
-    marginBottom: 4,
-  },
-  accordionSubtitle: {
-    fontSize: 14,
-    color: '#666',
-  },
-  chevronContainer: {
-    width: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  accordionContent: {
-    padding: 20,
-    borderTopWidth: 1,
-    borderTopColor: '#eee',
-  },
-  bulletPoint: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
     marginBottom: 12,
   },
-  bullet: {
-    fontSize: 16,
-    marginRight: 8,
-    lineHeight: 20,
-    color: '#666',
+  favoriteButton: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    zIndex: 2,
+    backgroundColor: 'rgba(255, 255, 255, 0.9)',
+    borderRadius: 20,
+    padding: 4,
   },
-  bulletText: {
-    flex: 1,
-    fontSize: 15,
-    lineHeight: 20,
-    color: '#333',
-  }
-  ,
-  /* Property card styles */
-  propertyCard: {
-    height: 450,
-    width: '90%',
-    backgroundColor: 'green',
-    borderRadius: 12,
-    padding: 16,
-    alignSelf: 'center',
-    justifyContent: 'flex-end',
+  filterButton: {
+    padding: 8,
+    borderRadius: 20,
+    backgroundColor: '#f5f5f5',
   },
-  propertyTitle: { fontSize: 18, fontWeight: '700', color: '#fff' },
-  propertyLocation: { fontSize: 14, color: '#eef' },
-  propertyPrice: { fontSize: 16, fontWeight: '700', color: '#fff', marginTop: 8 },
-  propertyDetails: {
-    marginBottom: 8,
-  },
-  propertyFooter: {
-    height: 64,
-    width: '100%',
-    borderRadius: 30,
+  header: { fontSize: 18, fontWeight: '600' },
+  list: { paddingVertical: 4 },
+  card: {
+    width: CARD_WIDTH,
+    marginRight: 12,
+    backgroundColor: '#fff',
+    borderRadius: 8,
     overflow: 'hidden',
-    paddingHorizontal: 0,
+    borderColor: '#eee',
+    borderWidth: 1,
   },
-  footerContent: {
-    flex: 1,
+  badges: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    right: 8,
     flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    paddingHorizontal: 12,
+    flexWrap: 'wrap',
+    gap: 4,
+    zIndex: 1,
   },
-  footerItem: { alignItems: 'center' },
-  footerValue: { fontSize: 16, fontWeight: '700', color: '#fff' },
-  footerLabel: { fontSize: 12, color: '#fff' }
+  chip: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 4,
+  },
+  chipText: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  thumbnail: { width: '100%', height: 120, backgroundColor: '#ddd' },
+  placeholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#F5F5F5',
+  },
+  cardBody: { padding: 10 },
+  title: { fontSize: 16, fontWeight: '700', marginBottom: 4 },
+  address: { fontSize: 12, color: '#666', marginBottom: 6 },
+  meta: { fontSize: 13, color: '#333' },
+  metaSecondary: { fontSize: 12, color: '#666', marginTop: 6 },
+  empty: { color: '#666', fontStyle: 'italic' },
+  loadingPlaceholder: { color: '#666' },
+  navigationButtons: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 16,
+    marginTop: 16,
+  },
+  navButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#ddd',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  navButtonDisabled: {
+    backgroundColor: '#f5f5f5',
+    borderColor: '#eee',
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  navButtonText: {
+    fontSize: 18,
+    color: '#333',
+    fontWeight: '600',
+  },
+  navButtonTextDisabled: {
+    color: '#999',
+  },
 })
